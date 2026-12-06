@@ -1,0 +1,189 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isValidUid(uid) {
+      return uid is string && uid.size() >= 1 && uid.size() <= 128;
+    }
+
+    function isValidDocId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidUserProfile(data, uid) {
+      return data.keys().hasAll(['uid', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'createdAt', 'updatedAt'])
+        && isValidUid(data.uid) && data.uid == uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && isValidOptionalString(data, 'email', 254)
+        && isValidOptionalString(data, 'photoURL', 1024)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserSettings(data, uid) {
+      return data.keys().hasAll(['ownerId', 'appearance', 'animationsEnabled', 'language', 'notificationsEnabled', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'appearance', 'animationsEnabled', 'language', 'notificationsEnabled', 'defaultCertificateId', 'updatedAt'])
+        && isValidUid(data.ownerId) && data.ownerId == uid
+        && data.appearance is string && data.appearance in ['obsidian', 'oled']
+        && data.animationsEnabled is bool
+        && data.language is string && data.language in ['en', 'de', 'es', 'fr', 'ja']
+        && data.notificationsEnabled is bool
+        && isValidOptionalString(data, 'defaultCertificateId', 128)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCertificate(data, uid) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'commonName', 'status', 'validationProvider',
+          'expiresAt', 'importedAt', 'updatedAt', 'isDefault', 'hasEncryptedVaultFile'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'commonName', 'teamId', 'teamName', 'serialNumber',
+          'status', 'validationProvider', 'validationMessage', 'expiresAt',
+          'importedAt', 'updatedAt', 'isDefault', 'hasEncryptedVaultFile', 'hasSavedCredential',
+          'provisioningProfileName', 'bundleIdPattern', 'appIdName',
+          'profileUuid', 'profileExpiresAt', 'provisionedDeviceCount', 'entitlementsSummary'
+        ])
+        && isValidUid(data.ownerId) && data.ownerId == uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.commonName is string && data.commonName.size() >= 1 && data.commonName.size() <= 200
+        && data.status is string && data.status in ['valid', 'expiring_soon', 'expired', 'revoked', 'unknown']
+        && data.validationProvider is string && data.validationProvider in ['local_pkcs12', 'sideloading_net', 'unverified']
+        && data.expiresAt is string && data.expiresAt.size() <= 64
+        && data.importedAt is timestamp
+        && data.updatedAt is timestamp
+        && data.isDefault is bool
+        && data.hasEncryptedVaultFile is bool
+        && (!('hasSavedCredential' in data) || data.hasSavedCredential is bool)
+        && isValidOptionalString(data, 'teamId', 64)
+        && isValidOptionalString(data, 'teamName', 160)
+        && isValidOptionalString(data, 'serialNumber', 128)
+        && isValidOptionalString(data, 'validationMessage', 500)
+        && isValidOptionalString(data, 'provisioningProfileName', 200)
+        && isValidOptionalString(data, 'bundleIdPattern', 200)
+        && isValidOptionalString(data, 'appIdName', 200)
+        && isValidOptionalString(data, 'profileUuid', 128)
+        && isValidOptionalString(data, 'profileExpiresAt', 64)
+        && (!('provisionedDeviceCount' in data) || (data.provisionedDeviceCount is number && data.provisionedDeviceCount >= 0 && data.provisionedDeviceCount <= 100000))
+        && isValidOptionalString(data, 'entitlementsSummary', 500);
+    }
+
+    function isValidSigningHistory(data, uid) {
+      return data.keys().hasAll([
+          'ownerId', 'ipaFileName', 'ipaSizeBytes', 'certificateId', 'certificateName',
+          'bundleId', 'displayName', 'version', 'status', 'statusMessage', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'ipaFileName', 'ipaSizeBytes', 'certificateId', 'certificateName',
+          'bundleId', 'originalBundleId', 'displayName', 'version', 'status',
+          'statusMessage', 'artifactId', 'createdAt'
+        ])
+        && isValidUid(data.ownerId) && data.ownerId == uid
+        && data.ipaFileName is string && data.ipaFileName.size() >= 1 && data.ipaFileName.size() <= 255
+        && data.ipaSizeBytes is number && data.ipaSizeBytes >= 0 && data.ipaSizeBytes <= 2147483648
+        && isValidDocId(data.certificateId)
+        && data.certificateName is string && data.certificateName.size() >= 1 && data.certificateName.size() <= 120
+        && data.bundleId is string && data.bundleId.size() >= 1 && data.bundleId.size() <= 200
+        && isValidOptionalString(data, 'originalBundleId', 200)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.version is string && data.version.size() >= 1 && data.version.size() <= 64
+        && data.status is string && data.status in ['signed', 'failed', 'unavailable']
+        && data.statusMessage is string && data.statusMessage.size() <= 500
+        && isValidOptionalString(data, 'artifactId', 128)
+        && data.createdAt is timestamp;
+    }
+
+    match /users/{uid} {
+      allow get: if isOwner(uid);
+      allow list: if false;
+      allow create: if isOwner(uid)
+        && isValidUserProfile(incoming(), uid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(uid)
+        && isValidUserProfile(incoming(), uid)
+        && (!('uid' in existing()) || incoming().uid == existing().uid)
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'createdAt', 'updatedAt']);
+      allow delete: if isOwner(uid);
+
+      match /settings/{settingId} {
+        allow get: if isValidDocId(settingId) && isOwner(uid);
+        allow list: if isOwner(uid);
+        allow create: if isValidDocId(settingId)
+          && isOwner(uid)
+          && isValidUserSettings(incoming(), uid)
+          && incoming().updatedAt == request.time;
+        allow update: if isValidDocId(settingId)
+          && isOwner(uid)
+          && isValidUserSettings(incoming(), uid)
+          && (!('ownerId' in existing()) || incoming().ownerId == existing().ownerId)
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['ownerId', 'appearance', 'animationsEnabled', 'language', 'notificationsEnabled', 'defaultCertificateId', 'updatedAt']);
+        allow delete: if isValidDocId(settingId) && isOwner(uid);
+      }
+
+      match /certificates/{certificateId} {
+        allow get: if isValidDocId(certificateId) && isOwner(uid);
+        allow list: if isOwner(uid);
+        allow create: if isValidDocId(certificateId)
+          && isOwner(uid)
+          && isValidCertificate(incoming(), uid)
+          && incoming().importedAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidDocId(certificateId)
+          && isOwner(uid)
+          && isValidCertificate(incoming(), uid)
+          && incoming().ownerId == existing().ownerId
+          && incoming().importedAt == existing().importedAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'isDefault', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['isDefault', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'validationProvider', 'validationMessage', 'expiresAt', 'teamId', 'teamName', 'commonName', 'serialNumber', 'hasEncryptedVaultFile', 'hasSavedCredential', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['hasEncryptedVaultFile', 'hasSavedCredential', 'updatedAt'])
+          );
+        allow delete: if isValidDocId(certificateId) && isOwner(uid);
+      }
+
+      match /signingHistory/{signingId} {
+        allow get: if isValidDocId(signingId) && isOwner(uid);
+        allow list: if isOwner(uid);
+        allow create: if isValidDocId(signingId)
+          && isOwner(uid)
+          && isValidSigningHistory(incoming(), uid)
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidDocId(signingId) && isOwner(uid);
+      }
+    }
+  }
+}

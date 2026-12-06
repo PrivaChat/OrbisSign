@@ -1,0 +1,269 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --orbis-bg: #09090D;
+    --orbis-bg-secondary: #14131A;
+    --orbis-card: #1B1922;
+    --orbis-orange: #FF8738;
+    --orbis-purple: #A66AFF;
+    --orbis-text: #FFFFFF;
+    --orbis-text-secondary: #A5A1AD;
+    --orbis-success: #36D399;
+    --orbis-error: #FF5555;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Plus Jakarta Sans", system-ui, sans-serif;
+  }
+
+  html,
+  body {
+    background-color: #09090D;
+    color: #FFFFFF;
+    overflow-x: hidden;
+    overscroll-behavior-y: contain;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html.oled-mode,
+  html.oled-mode body {
+    background-color: #000000;
+  }
+
+  html.reduce-motion *,
+  html.reduce-motion *::before,
+  html.reduce-motion *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+.font-mono-tabular {
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle fixed ambient backdrop for Liquid Glass refraction */
+.liquid-glass-backdrop {
+  background-color: #09090D;
+  background-image:
+    radial-gradient(620px 380px at 8% -4%, rgba(255, 135, 56, 0.095), transparent 70%),
+    radial-gradient(560px 360px at 94% 6%, rgba(166, 106, 255, 0.095), transparent 72%),
+    radial-gradient(480px 320px at 50% 102%, rgba(166, 106, 255, 0.055), transparent 70%);
+}
+
+html.oled-mode .liquid-glass-backdrop {
+  background-color: #000000;
+  background-image:
+    radial-gradient(560px 340px at 8% -4%, rgba(255, 135, 56, 0.065), transparent 70%),
+    radial-gradient(520px 320px at 94% 6%, rgba(166, 106, 255, 0.065), transparent 72%);
+}
+
+/* Core Apple Liquid Glass surface hierarchy */
+.liquid-glass-surface {
+  background: linear-gradient(155deg, rgba(28, 26, 36, 0.78) 0%, rgba(20, 19, 26, 0.68) 100%);
+  backdrop-filter: blur(20px) saturate(165%);
+  -webkit-backdrop-filter: blur(20px) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, 0.085);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.02),
+    0 12px 32px rgba(0, 0, 0, 0.36);
+}
+
+.liquid-glass-card {
+  background: linear-gradient(160deg, rgba(34, 31, 44, 0.74) 0%, rgba(23, 21, 30, 0.64) 100%);
+  backdrop-filter: blur(18px) saturate(155%);
+  -webkit-backdrop-filter: blur(18px) saturate(155%);
+  border: 1px solid rgba(255, 255, 255, 0.085);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.11),
+    0 10px 26px rgba(0, 0, 0, 0.32);
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.22s ease, background 0.22s ease;
+}
+
+.liquid-glass-interactive:hover {
+  border-color: rgba(255, 135, 56, 0.24);
+  background: linear-gradient(160deg, rgba(40, 36, 52, 0.82) 0%, rgba(27, 25, 36, 0.72) 100%);
+}
+
+.liquid-glass-hero {
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(360px 200px at 0% 0%, rgba(255, 135, 56, 0.14), transparent 72%),
+    radial-gradient(340px 200px at 100% 100%, rgba(166, 106, 255, 0.14), transparent 72%),
+    linear-gradient(155deg, rgba(30, 28, 39, 0.82) 0%, rgba(20, 19, 26, 0.72) 100%);
+  backdrop-filter: blur(22px) saturate(170%);
+  -webkit-backdrop-filter: blur(22px) saturate(170%);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 16px 38px rgba(0, 0, 0, 0.42);
+}
+
+.liquid-glass-bar {
+  background: rgba(16, 15, 21, 0.72);
+  backdrop-filter: blur(20px) saturate(175%);
+  -webkit-backdrop-filter: blur(20px) saturate(175%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.075);
+  box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.03);
+}
+
+.liquid-glass-sidebar {
+  background:
+    radial-gradient(280px 200px at 15% 0%, rgba(255, 135, 56, 0.08), transparent 70%),
+    radial-gradient(260px 220px at 85% 95%, rgba(166, 106, 255, 0.08), transparent 70%),
+    rgba(20, 19, 26, 0.8);
+  backdrop-filter: blur(22px) saturate(165%);
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  border-right: 1px solid rgba(255, 255, 255, 0.075);
+}
+
+/* Floating capsule mobile bottom dock */
+.liquid-glass-dock {
+  background:
+    radial-gradient(220px 80px at 15% 0%, rgba(255, 135, 56, 0.14), transparent 70%),
+    radial-gradient(220px 80px at 85% 0%, rgba(166, 106, 255, 0.14), transparent 70%),
+    rgba(20, 19, 26, 0.78);
+  backdrop-filter: blur(24px) saturate(185%);
+  -webkit-backdrop-filter: blur(24px) saturate(185%);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.04),
+    0 18px 42px rgba(0, 0, 0, 0.58);
+}
+
+.liquid-glass-pill-active {
+  background: linear-gradient(135deg, rgba(255, 135, 56, 0.2) 0%, rgba(166, 106, 255, 0.18) 100%);
+  border: 1px solid rgba(255, 135, 56, 0.32);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 4px 14px rgba(255, 135, 56, 0.15);
+}
+
+.liquid-glass-modal {
+  background:
+    radial-gradient(320px 160px at 12% 0%, rgba(255, 135, 56, 0.1), transparent 70%),
+    radial-gradient(300px 160px at 90% 100%, rgba(166, 106, 255, 0.1), transparent 70%),
+    rgba(20, 19, 26, 0.88);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 24px 60px rgba(0, 0, 0, 0.65);
+}
+
+.liquid-glass-control {
+  background: rgba(27, 25, 34, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.085);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  transition: background-color 0.18s ease, border-color 0.18s ease;
+}
+
+.liquid-glass-control:hover {
+  background: rgba(36, 33, 46, 0.85);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+.liquid-glass-input {
+  background: rgba(27, 25, 34, 0.74);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.liquid-glass-toast {
+  background: rgba(24, 22, 31, 0.86);
+  backdrop-filter: blur(22px) saturate(175%);
+  -webkit-backdrop-filter: blur(22px) saturate(175%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.15),
+    0 16px 36px rgba(0, 0, 0, 0.52);
+}
+
+/* Fallback for browsers without backdrop-filter support */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .liquid-glass-surface,
+  .liquid-glass-hero,
+  .liquid-glass-bar,
+  .liquid-glass-sidebar,
+  .liquid-glass-dock,
+  .liquid-glass-modal {
+    background: #14131A;
+  }
+
+  .liquid-glass-card,
+  .liquid-glass-toast {
+    background: #1B1922;
+  }
+}
+
+/* Legacy class aliases preserved */
+.ios-glass {
+  background: rgba(20, 19, 26, 0.76);
+  backdrop-filter: blur(22px) saturate(170%);
+  -webkit-backdrop-filter: blur(22px) saturate(170%);
+}
+
+.ios-card-glass {
+  background: rgba(27, 25, 34, 0.84);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+}
+
+.orbis-gradient {
+  background: linear-gradient(135deg, #FF8738 0%, #A66AFF 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    0 10px 24px rgba(255, 135, 56, 0.22);
+}
+
+.orbis-gradient-text {
+  background: linear-gradient(135deg, #FF8738 0%, #A66AFF 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(165, 161, 173, 0.22);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(165, 161, 173, 0.38);
+}

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="orbisBg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#14131A" />
+      <stop offset="100%" stop-color="#09090D" />
+    </linearGradient>
+    <linearGradient id="orbisRing" x1="96" y1="96" x2="416" y2="416" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF8738" />
+      <stop offset="55%" stop-color="#D9738F" />
+      <stop offset="100%" stop-color="#A66AFF" />
+    </linearGradient>
+    <linearGradient id="orbisCore" x1="176" y1="160" x2="336" y2="352" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF8738" />
+      <stop offset="100%" stop-color="#A66AFF" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="116" fill="url(#orbisBg)" />
+  <circle cx="256" cy="256" r="168" stroke="url(#orbisRing)" stroke-width="28" stroke-linecap="round" stroke-dasharray="780 180" />
+  <circle cx="256" cy="256" r="112" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="4" />
+  <path d="M256 156L334 192V256C334 307.5 300.6 351.2 256 366C211.4 351.2 178 307.5 178 256V192L256 156Z" fill="#1B1922" stroke="url(#orbisCore)" stroke-width="14" stroke-linejoin="round" />
+  <path d="M226 258L247 279L290 232" stroke="#FFFFFF" stroke-width="16" stroke-linecap="round" stroke-linejoin="round" />
+</svg>

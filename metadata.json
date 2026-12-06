@@ -1,0 +1,6 @@
+{
+  "name": "ORBIS SIGN",
+  "description": "iOS-inspired Apple certificate manager and IPA signing studio with Google authentication, encrypted server vault, and certificate validation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
