@@ -336,33 +336,67 @@ export function normalizeSideloadingResponse(raw: unknown): NormalizedSideloadin
     };
   }
 
-  // Inspect known fields from sideloading.net / certchecker responses without inventing success
+  const p12Obj =
+    typeof data.p12 === 'object' && data.p12 ? (data.p12 as Record<string, unknown>) : undefined;
+  const certObj =
+    typeof data.certificate === 'object' && data.certificate
+      ? (data.certificate as Record<string, unknown>)
+      : undefined;
+
+  // Inspect known fields from api.sideloading.net / certchecker responses without inventing success
   const statusSources = [
     data.status,
     data.certStatus,
     data.state,
-    typeof data.p12 === 'object' && data.p12 ? (data.p12 as Record<string, unknown>).status : undefined,
-    typeof data.certificate === 'object' && data.certificate
-      ? (data.certificate as Record<string, unknown>).status
-      : undefined,
+    p12Obj?.status,
+    p12Obj?.['OCSP Status'],
+    p12Obj?.ocspStatus,
+    p12Obj?.ocsp_status,
+    certObj?.status,
   ];
   const rawStatus = statusSources.find((v) => typeof v === 'string') as string | undefined;
-  const revokedFlag = data.revoked === true || (rawStatus && /revoked/i.test(rawStatus));
-  const expiredFlag = data.expired === true || (rawStatus && /expired/i.test(rawStatus));
-  const validFlag = data.valid === true || (rawStatus && /^(good|valid|signed|active)$/i.test(rawStatus.trim()));
+  const revokedFlag =
+    data.revoked === true ||
+    p12Obj?.revoked === true ||
+    p12Obj?.Revoked === true ||
+    (rawStatus && /revoked/i.test(rawStatus));
+  const expiredFlag =
+    data.expired === true ||
+    p12Obj?.expired === true ||
+    (rawStatus && /expired/i.test(rawStatus));
+  const validFlag =
+    data.valid === true ||
+    p12Obj?.valid === true ||
+    (rawStatus && /^(good|valid|signed|active|ok)$/i.test(rawStatus.trim()));
 
   const expiresAtCandidates = [
     data.expiresAt,
     data.expirationDate,
     data.notAfter,
-    typeof data.p12 === 'object' && data.p12 ? (data.p12 as Record<string, unknown>).expiresAt : undefined,
+    p12Obj?.expiresAt,
+    p12Obj?.['Valid To'],
+    p12Obj?.validTo,
   ];
-  const expiresAt = expiresAtCandidates.find((v) => typeof v === 'string') as string | undefined;
+  const rawExpiresAt = expiresAtCandidates.find((v) => typeof v === 'string') as string | undefined;
+  const parsedExpiresMs = rawExpiresAt ? Date.parse(rawExpiresAt) : Number.NaN;
+  const expiresAt = Number.isNaN(parsedExpiresMs) ? rawExpiresAt : new Date(parsedExpiresMs).toISOString();
 
-  const teamIdCandidates = [data.teamId, data.team_id, data.organizationUnit];
+  const teamIdCandidates = [
+    data.teamId,
+    data.team_id,
+    data.organizationUnit,
+    p12Obj?.['Team ID'],
+    p12Obj?.teamId,
+  ];
   const teamId = teamIdCandidates.find((v) => typeof v === 'string') as string | undefined;
 
-  const nameCandidates = [data.commonName, data.name, data.certName];
+  const nameCandidates = [
+    data.commonName,
+    data.name,
+    data.certName,
+    p12Obj?.['Common Name'],
+    p12Obj?.commonName,
+  ];
   const commonName = nameCandidates.find((v) => typeof v === 'string') as string | undefined;
 
   let status: CertificateStatus = 'unknown';
@@ -376,17 +410,18 @@ export function normalizeSideloadingResponse(raw: unknown): NormalizedSideloadin
     status = computeCertificateStatus(expiresAt, false);
   }
 
+  const certType = typeof p12Obj?.['Certificate Type'] === 'string' ? p12Obj['Certificate Type'] : undefined;
   const message =
     typeof data.message === 'string'
       ? data.message
       : rawStatus
         ? `Remote validator reported: ${rawStatus}`
-        : status === 'unknown'
-          ? 'Remote validator responded without a recognized certificate status.'
-          : `Remote validator status: ${status}`;
+        : status !== 'unknown'
+          ? `Remote validator verified certificate (${status}${certType && certType !== 'Unknown' ? ` · ${certType}` : ''}).`
+          : 'Remote validator responded without a recognized certificate status.';
 
   return {
-    recognized: status !== 'unknown' || Boolean(rawStatus),
+    recognized: status !== 'unknown' || Boolean(rawStatus) || Boolean(p12Obj),
     status,
     message,
     rawStatusText: rawStatus,

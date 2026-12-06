@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
   ChevronDown,
+  Copy,
   Download,
   Eye,
   EyeOff,
@@ -14,6 +16,7 @@ import {
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
+  Smartphone,
   Sparkles,
   UploadCloud,
   X,
@@ -104,10 +107,16 @@ export const SigningCenter: React.FC<SigningCenterProps> = ({
   const [signing, setSigning] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<UploadProgressSnapshot | null>(null);
   const [signingError, setSigningError] = useState<string | null>(null);
+  const [copiedOta, setCopiedOta] = useState(false);
   const [signedResult, setSignedResult] = useState<{
     artifactId: string;
     fileName: string;
     sizeBytes: number;
+    otaInstallUrl?: string;
+    manifestUrl?: string;
+    bundleId?: string;
+    displayName?: string;
+    version?: string;
   } | null>(null);
 
   const [pipelineSteps, setPipelineSteps] = useState<SigningStepState[]>([
@@ -486,11 +495,17 @@ export const SigningCenter: React.FC<SigningCenterProps> = ({
       });
 
       setPreUploadedId(undefined);
+      setCopiedOta(false);
       const signedName = ipaFile.name.replace(/\.ipa$/i, '') + '-signed.ipa';
       setSignedResult({
         artifactId: res.artifactId,
         fileName: signedName,
         sizeBytes: res.signedSizeBytes,
+        otaInstallUrl: res.otaInstallUrl,
+        manifestUrl: res.manifestUrl,
+        bundleId: res.bundleId || bundleId.trim(),
+        displayName: res.displayName || effectiveDisplayName,
+        version: res.version || effectiveVersion || buildVersion.trim() || '1.0',
       });
       setPipelineProgress(100);
       setPipelineSteps([
@@ -504,22 +519,35 @@ export const SigningCenter: React.FC<SigningCenterProps> = ({
         },
       ]);
 
-      await addSigningHistoryEntry(uid, signingId, {
-        ipaFileName: ipaFile.name,
-        ipaSizeBytes: ipaFile.size,
-        certificateId: selectedCert.id,
-        certificateName: selectedCert.name,
-        bundleId: bundleId.trim(),
-        originalBundleId: activeOriginalBundle?.bundleId,
-        displayName: effectiveDisplayName,
-        version: effectiveVersion || buildVersion.trim() || 'Unknown',
-        status: 'signed',
-        statusMessage: res.message,
-        artifactId: res.artifactId,
-      });
-
       setRecoveryPassword('');
-      onToast('success', 'IPA Signed', `${signedName} is ready to download.`);
+      onToast(
+        'success',
+        'IPA Signed & Ready',
+        `${signedName} is ready to install on iOS or download.`,
+      );
+
+      // Log history independently so a Firestore sync hiccup never marks a 200 OK signed IPA as failed
+      try {
+        await addSigningHistoryEntry(uid, signingId, {
+          ipaFileName: ipaFile.name,
+          ipaSizeBytes: ipaFile.size,
+          certificateId: selectedCert.id,
+          certificateName: selectedCert.name,
+          bundleId: bundleId.trim(),
+          originalBundleId: activeOriginalBundle?.bundleId,
+          displayName: effectiveDisplayName,
+          version: effectiveVersion || buildVersion.trim() || 'Unknown',
+          status: 'signed',
+          statusMessage: res.message,
+          artifactId: res.artifactId,
+        });
+      } catch {
+        onToast(
+          'info',
+          'History Sync Delayed',
+          'Your signed IPA is ready to install below, though saving the build log to Firestore was skipped.',
+        );
+      }
     } catch (err) {
       setPreUploadedId(undefined);
       const code = (err as { code?: string })?.code || '';
@@ -648,12 +676,12 @@ export const SigningCenter: React.FC<SigningCenterProps> = ({
                   <h3 className="text-base font-semibold text-white truncate">
                     {ipaFile ? ipaFile.name : 'Select IPA Package'}
                   </h3>
-                  <p className="text-xs text-[#A5A1AD] mt-0.5 truncate">
+                  <p className="text-xs text-[#A5A1AD] mt-0.5 leading-relaxed break-words">
                     {inspectingIpa
                       ? analysisProgress?.stageLabel || 'Analyzing archive structure...'
                       : ipaInfo
                         ? `${formatBytes(ipaInfo.fileSizeBytes)} · ${ipaInfo.appBundlePath}`
-                        : `Drag & drop an .ipa archive or browse files (streaming upload up to ${formatBytes(maxIpaBytes)})`}
+                        : `Drag & drop an .ipa archive or browse files (up to ${formatBytes(maxIpaBytes)})`}
                   </p>
                 </div>
               </div>
@@ -843,7 +871,7 @@ export const SigningCenter: React.FC<SigningCenterProps> = ({
                     type="text"
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
-                    placeholder="CFBundleDisplayName"
+                    placeholder="App display name"
                     className="w-full h-11 px-4 rounded-2xl liquid-glass-input text-sm text-white placeholder-[#A5A1AD]/50 focus:outline-none focus:ring-2 focus:ring-[#FF8738]"
                   />
                 </div>
@@ -863,7 +891,7 @@ export const SigningCenter: React.FC<SigningCenterProps> = ({
                     type="text"
                     value={version}
                     onChange={(e) => setVersion(e.target.value)}
-                    placeholder="CFBundleShortVersionString"
+                    placeholder="e.g. 1.0.0"
                     className="w-full h-11 px-4 rounded-2xl liquid-glass-input text-sm font-mono-tabular text-white placeholder-[#A5A1AD]/50 focus:outline-none focus:ring-2 focus:ring-[#FF8738]"
                   />
                 </div>
@@ -877,7 +905,7 @@ export const SigningCenter: React.FC<SigningCenterProps> = ({
                     type="text"
                     value={buildVersion}
                     onChange={(e) => setBuildVersion(e.target.value)}
-                    placeholder="CFBundleVersion"
+                    placeholder="e.g. 100"
                     className="w-full h-11 px-4 rounded-2xl liquid-glass-input text-sm font-mono-tabular text-white placeholder-[#A5A1AD]/50 focus:outline-none focus:ring-2 focus:ring-[#FF8738]"
                   />
                 </div>
@@ -1093,20 +1121,72 @@ export const SigningCenter: React.FC<SigningCenterProps> = ({
                 <FileSignature className="w-4 h-4" />
                 <span>{signing ? 'Streaming & Signing IPA...' : 'Sign IPA Package'}</span>
               </button>
-
-              {signedResult && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    void downloadSignedIpaArtifact(signedResult.artifactId, signedResult.fileName)
-                  }
-                  className="h-12 px-5 rounded-2xl bg-[#36D399] text-[#09090D] text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
-                >
-                  <Download className="w-4 h-4" />
-                  <span>Download Signed IPA</span>
-                </button>
-              )}
             </div>
+
+            {signedResult && (
+              <div className="rounded-2xl bg-[#36D399]/10 border border-[#36D399]/30 p-4 space-y-3.5">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <CheckCircle2 className="w-5 h-5 text-[#36D399] shrink-0 mt-0.5" />
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-white truncate">
+                        {signedResult.displayName || signedResult.fileName} Ready
+                      </p>
+                      <p className="text-xs text-[#A5A1AD] font-mono-tabular truncate mt-0.5">
+                        {signedResult.bundleId} · {formatBytes(signedResult.sizeBytes)}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {signedResult.otaInstallUrl && (
+                    <a
+                      href={signedResult.otaInstallUrl}
+                      className="flex-1 min-w-[200px] h-11 px-5 rounded-xl orbis-gradient text-white text-xs font-semibold inline-flex items-center justify-center gap-2 shadow-md shadow-[#FF8738]/20"
+                    >
+                      <Smartphone className="w-4 h-4" />
+                      <span>Install App on iOS (OTA)</span>
+                    </a>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void downloadSignedIpaArtifact(signedResult.artifactId, signedResult.fileName)
+                    }
+                    className="h-11 px-4 rounded-xl bg-[#36D399] text-[#09090D] text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>Download .ipa</span>
+                  </button>
+
+                  {signedResult.otaInstallUrl && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!signedResult.otaInstallUrl) return;
+                        void navigator.clipboard?.writeText(signedResult.otaInstallUrl);
+                        setCopiedOta(true);
+                        setTimeout(() => setCopiedOta(false), 2500);
+                      }}
+                      className="h-11 px-3.5 rounded-xl liquid-glass-control text-xs font-medium text-white inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      {copiedOta ? (
+                        <Check className="w-3.5 h-3.5 text-[#36D399]" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5 text-[#A5A1AD]" />
+                      )}
+                      <span>{copiedOta ? 'Copied' : 'Copy OTA Link'}</span>
+                    </button>
+                  )}
+                </div>
+
+                <p className="text-[11px] text-[#A5A1AD] leading-relaxed">
+                  On iPhone or iPad, tap <strong className="text-white">Install App on iOS (OTA)</strong> in Safari to begin installation on your home screen. If prompted after installing, trust the certificate under <strong className="text-white">Settings → General → VPN &amp; Device Management</strong>.
+                </p>
+              </div>
+            )}
           </div>
         </form>
 

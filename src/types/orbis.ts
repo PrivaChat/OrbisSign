@@ -160,6 +160,19 @@ export interface ToastMessage {
   description?: string;
 }
 
+export interface SignedArtifactResult {
+  status: 'signed';
+  artifactId: string;
+  downloadUrl: string;
+  manifestUrl?: string;
+  otaInstallUrl?: string;
+  signedSizeBytes: number;
+  bundleId?: string;
+  displayName?: string;
+  version?: string;
+  message: string;
+}
+
 export interface SyncErrorState {
   title: string;
   message: string;

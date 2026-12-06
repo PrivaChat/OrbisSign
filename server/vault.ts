@@ -8,13 +8,36 @@ const VAULT_ROOT = path.resolve(process.cwd(), '.orbis-vault');
 const ARTIFACTS_ROOT = path.resolve(process.cwd(), '.orbis-artifacts');
 const UPLOADS_ROOT = path.resolve(process.cwd(), '.orbis-uploads');
 
-// Persistent encryption key from environment or ephemeral in-memory fallback
+// Persistent encryption key from CERT_ENCRYPTION_KEY env secret or confined server keyfile (.orbis-vault/.vault-master.key)
 const rawEnvKey = process.env.CERT_ENCRYPTION_KEY?.trim() || '';
-export const isPersistentVaultConfigured = rawEnvKey.length >= 16;
+const VAULT_KEY_FILE = path.resolve(VAULT_ROOT, '.vault-master.key');
 
-const vaultMasterKey: Buffer = isPersistentVaultConfigured
-  ? crypto.scryptSync(rawEnvKey, 'orbis-sign-aes256-vault-v1', 32)
-  : crypto.randomBytes(32);
+function loadOrCreateMasterKey(): { key: Buffer; persistent: boolean } {
+  if (rawEnvKey.length >= 16) {
+    return {
+      key: crypto.scryptSync(rawEnvKey, 'orbis-sign-aes256-vault-v1', 32),
+      persistent: true,
+    };
+  }
+  try {
+    fs.mkdirSync(VAULT_ROOT, { recursive: true, mode: 0o700 });
+    if (fs.existsSync(VAULT_KEY_FILE)) {
+      const storedHex = fs.readFileSync(VAULT_KEY_FILE, 'utf8').trim();
+      if (/^[0-9a-fA-F]{64}$/.test(storedHex)) {
+        return { key: Buffer.from(storedHex, 'hex'), persistent: true };
+      }
+    }
+    const generated = crypto.randomBytes(32);
+    fs.writeFileSync(VAULT_KEY_FILE, generated.toString('hex'), { mode: 0o600 });
+    return { key: generated, persistent: true };
+  } catch {
+    return { key: crypto.randomBytes(32), persistent: false };
+  }
+}
+
+const masterKeyState = loadOrCreateMasterKey();
+export const isPersistentVaultConfigured = masterKeyState.persistent;
+const vaultMasterKey: Buffer = masterKeyState.key;
 
 export interface StoredVaultEnvelope {
   version: 1 | 2;
@@ -249,12 +272,78 @@ export function deleteEncryptedCertificate(uid: string, certificateId: string): 
   return false;
 }
 
+export interface SignedArtifactMeta {
+  fileName: string;
+  bundleId?: string;
+  displayName?: string;
+  version?: string;
+  sizeBytes?: number;
+  otaToken: string;
+  createdAt: string;
+}
+
+export interface LoadedSignedArtifact {
+  filePath: string;
+  fileName: string;
+  bundleId?: string;
+  displayName?: string;
+  version?: string;
+  sizeBytes: number;
+  otaToken: string;
+}
+
+export function saveSignedArtifactFromFile(params: {
+  uid: string;
+  artifactId: string;
+  fileName: string;
+  sourcePath: string;
+  bundleId?: string;
+  displayName?: string;
+  version?: string;
+}): LoadedSignedArtifact {
+  assertSafeId(params.uid, 'user');
+  assertSafeId(params.artifactId, 'artifact');
+
+  const userDir = resolveConfinedPath(ARTIFACTS_ROOT, params.uid);
+  fs.mkdirSync(userDir, { recursive: true, mode: 0o700 });
+  const safeName = params.fileName.replace(/[^a-zA-Z0-9._-]/g, '_');
+  const metaPath = resolveConfinedPath(userDir, `${params.artifactId}.meta.json`);
+  const dataPath = resolveConfinedPath(userDir, `${params.artifactId}.ipa`);
+
+  fs.copyFileSync(params.sourcePath, dataPath);
+  fs.chmodSync(dataPath, 0o600);
+  const sizeBytes = fs.statSync(dataPath).size;
+  const otaToken = crypto.randomBytes(24).toString('base64url');
+
+  const meta: SignedArtifactMeta = {
+    fileName: safeName,
+    bundleId: params.bundleId,
+    displayName: params.displayName,
+    version: params.version,
+    sizeBytes,
+    otaToken,
+    createdAt: new Date().toISOString(),
+  };
+
+  fs.writeFileSync(metaPath, JSON.stringify(meta), { mode: 0o600 });
+  return {
+    filePath: dataPath,
+    fileName: safeName,
+    bundleId: params.bundleId,
+    displayName: params.displayName,
+    version: params.version,
+    sizeBytes,
+    otaToken,
+  };
+}
+
 export function saveSignedArtifact(
   uid: string,
   artifactId: string,
   fileName: string,
   ipaBuffer: Buffer,
-): string {
+  metadata?: { bundleId?: string; displayName?: string; version?: string },
+): LoadedSignedArtifact {
   assertSafeId(uid, 'user');
   assertSafeId(artifactId, 'artifact');
 
@@ -264,16 +353,33 @@ export function saveSignedArtifact(
   const metaPath = resolveConfinedPath(userDir, `${artifactId}.meta.json`);
   const dataPath = resolveConfinedPath(userDir, `${artifactId}.ipa`);
   fs.writeFileSync(dataPath, ipaBuffer, { mode: 0o600 });
-  fs.writeFileSync(metaPath, JSON.stringify({ fileName: safeName, createdAt: new Date().toISOString() }), {
-    mode: 0o600,
-  });
-  return dataPath;
+  const otaToken = crypto.randomBytes(24).toString('base64url');
+
+  const meta: SignedArtifactMeta = {
+    fileName: safeName,
+    bundleId: metadata?.bundleId,
+    displayName: metadata?.displayName,
+    version: metadata?.version,
+    sizeBytes: ipaBuffer.length,
+    otaToken,
+    createdAt: new Date().toISOString(),
+  };
+  fs.writeFileSync(metaPath, JSON.stringify(meta), { mode: 0o600 });
+  return {
+    filePath: dataPath,
+    fileName: safeName,
+    bundleId: metadata?.bundleId,
+    displayName: metadata?.displayName,
+    version: metadata?.version,
+    sizeBytes: ipaBuffer.length,
+    otaToken,
+  };
 }
 
 export function loadSignedArtifact(
   uid: string,
   artifactId: string,
-): { filePath: string; fileName: string } | null {
+): LoadedSignedArtifact | null {
   assertSafeId(uid, 'user');
   assertSafeId(artifactId, 'artifact');
 
@@ -282,16 +388,65 @@ export function loadSignedArtifact(
   const metaPath = resolveConfinedPath(userDir, `${artifactId}.meta.json`);
   if (!fs.existsSync(dataPath)) return null;
 
-  let fileName = `signed-${artifactId}.ipa`;
+  const sizeBytes = fs.statSync(dataPath).size;
+  let meta: Partial<SignedArtifactMeta> = {};
   if (fs.existsSync(metaPath)) {
     try {
-      const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as { fileName?: string };
-      if (meta.fileName) fileName = meta.fileName;
+      meta = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as Partial<SignedArtifactMeta>;
     } catch {
-      // Fallback to default filename
+      meta = {};
     }
   }
-  return { filePath: dataPath, fileName };
+
+  let otaToken = typeof meta.otaToken === 'string' && meta.otaToken.length >= 16 ? meta.otaToken : '';
+  if (!otaToken) {
+    // Backfill an OTA token for pre-existing artifacts so OTA install works retroactively
+    otaToken = crypto.randomBytes(24).toString('base64url');
+    try {
+      fs.writeFileSync(
+        metaPath,
+        JSON.stringify({
+          fileName: meta.fileName || `signed-${artifactId}.ipa`,
+          bundleId: meta.bundleId,
+          displayName: meta.displayName,
+          version: meta.version,
+          sizeBytes,
+          otaToken,
+          createdAt: meta.createdAt || new Date().toISOString(),
+        }),
+        { mode: 0o600 },
+      );
+    } catch {
+      // Ignore backfill failure
+    }
+  }
+
+  return {
+    filePath: dataPath,
+    fileName: meta.fileName || `signed-${artifactId}.ipa`,
+    bundleId: meta.bundleId,
+    displayName: meta.displayName,
+    version: meta.version,
+    sizeBytes,
+    otaToken,
+  };
+}
+
+export function verifySignedArtifactOtaAccess(
+  uid: string,
+  artifactId: string,
+  token: string,
+): LoadedSignedArtifact | null {
+  if (!token || token.length < 16 || token.length > 128) return null;
+  const loaded = loadSignedArtifact(uid, artifactId);
+  if (!loaded || !loaded.otaToken) return null;
+
+  const a = Buffer.from(loaded.otaToken, 'utf8');
+  const b = Buffer.from(token, 'utf8');
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return null;
+  }
+  return loaded;
 }
 
 export function wipeUserServerStorage(uid: string): {

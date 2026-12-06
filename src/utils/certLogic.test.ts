@@ -182,6 +182,34 @@ test('normalizeSideloadingResponse never invents validity on error or unrecogniz
 
   const emptyResult = normalizeSideloadingResponse(null);
   assert.equal(emptyResult.status, 'unknown');
+
+  const apiSideloadingGood = normalizeSideloadingResponse({
+    p12: {
+      'Common Name': 'Apple Distribution: Orbis Sign LLC (TEAM123456)',
+      'Team ID': 'TEAM123456',
+      'Valid To': '2028-06-01T00:00:00Z',
+      'OCSP Status': 'Good',
+      'Certificate Type': 'iOS Distribution',
+      Revoked: false,
+    },
+  });
+  assert.equal(apiSideloadingGood.recognized, true);
+  assert.equal(apiSideloadingGood.status, 'valid');
+  assert.equal(apiSideloadingGood.teamId, 'TEAM123456');
+  assert.equal(apiSideloadingGood.commonName, 'Apple Distribution: Orbis Sign LLC (TEAM123456)');
+  assert.equal(apiSideloadingGood.expiresAt, '2028-06-01T00:00:00.000Z');
+
+  const apiSideloadingRevoked = normalizeSideloadingResponse({
+    p12: {
+      'Common Name': 'Revoked Cert',
+      'Team ID': 'TEAM123456',
+      'Valid To': '2028-06-01T00:00:00Z',
+      'OCSP Status': 'Revoked',
+      Revoked: true,
+    },
+  });
+  assert.equal(apiSideloadingRevoked.recognized, true);
+  assert.equal(apiSideloadingRevoked.status, 'revoked');
 });
 
 test('formatBytes formats byte sizes cleanly', () => {

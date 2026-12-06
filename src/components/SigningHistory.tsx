@@ -1,16 +1,19 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   Download,
   Eye,
   Search,
   ShieldAlert,
+  Smartphone,
   Trash2,
   X,
   XCircle,
 } from 'lucide-react';
-import { downloadSignedIpaArtifact } from '../services/apiClient';
+import { downloadSignedIpaArtifact, fetchArtifactOtaLink } from '../services/apiClient';
 import type { SigningHistoryEntry } from '../types/orbis';
 import { formatBytes } from '../utils/certLogic';
 
@@ -30,6 +33,13 @@ export const SigningHistory: React.FC<SigningHistoryProps> = ({
   const [searchText, setSearchText] = useState('');
   const [selectedEntry, setSelectedEntry] = useState<SigningHistoryEntry | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [loadingOtaId, setLoadingOtaId] = useState<string | null>(null);
+  const [otaModal, setOtaModal] = useState<{
+    entry: SigningHistoryEntry;
+    otaInstallUrl: string;
+    manifestUrl: string;
+  } | null>(null);
+  const [copiedOta, setCopiedOta] = useState(false);
 
   const filtered = useMemo(() => {
     const q = searchText.trim().toLowerCase();
@@ -53,6 +63,28 @@ export const SigningHistory: React.FC<SigningHistoryProps> = ({
         'Download Unavailable',
         err instanceof Error ? err.message : 'Signed artifact is no longer retained on the server.',
       );
+    }
+  };
+
+  const handlePrepareInstall = async (entry: SigningHistoryEntry) => {
+    if (!entry.artifactId) return;
+    setLoadingOtaId(entry.id);
+    setCopiedOta(false);
+    try {
+      const res = await fetchArtifactOtaLink(entry.artifactId);
+      setOtaModal({
+        entry,
+        otaInstallUrl: res.otaInstallUrl,
+        manifestUrl: res.manifestUrl,
+      });
+    } catch (err) {
+      onToast(
+        'error',
+        'Install Link Unavailable',
+        err instanceof Error ? err.message : 'Signed IPA artifact is no longer retained on the server.',
+      );
+    } finally {
+      setLoadingOtaId(null);
     }
   };
 
@@ -150,15 +182,28 @@ export const SigningHistory: React.FC<SigningHistoryProps> = ({
                   </button>
 
                   {entry.status === 'signed' && entry.artifactId && (
-                    <button
-                      type="button"
-                      aria-label={`Download ${entry.ipaFileName}`}
-                      onClick={() => void handleDownload(entry)}
-                      className="h-10 px-3.5 rounded-xl bg-[#36D399]/15 hover:bg-[#36D399]/25 text-xs font-semibold text-[#36D399] inline-flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>Download</span>
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        aria-label={`Install ${entry.ipaFileName} on iOS`}
+                        disabled={loadingOtaId === entry.id}
+                        onClick={() => void handlePrepareInstall(entry)}
+                        className="h-10 px-3.5 rounded-xl orbis-gradient text-xs font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                      >
+                        <Smartphone className="w-3.5 h-3.5" />
+                        <span>{loadingOtaId === entry.id ? 'Preparing...' : 'Install'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        aria-label={`Download ${entry.ipaFileName}`}
+                        onClick={() => void handleDownload(entry)}
+                        className="h-10 px-3.5 rounded-xl bg-[#36D399]/15 hover:bg-[#36D399]/25 text-xs font-semibold text-[#36D399] inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Download</span>
+                      </button>
+                    </>
                   )}
 
                   <button
@@ -237,6 +282,79 @@ export const SigningHistory: React.FC<SigningHistoryProps> = ({
             >
               Close
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* iOS OTA Install Modal */}
+      {otaModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="ota-install-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+        >
+          <div className="w-full max-w-md rounded-3xl liquid-glass-modal p-6 space-y-5">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-[#FF8738]">iOS Over-The-Air Install</p>
+                <h3 id="ota-install-title" className="text-lg font-semibold text-white truncate mt-0.5">
+                  {otaModal.entry.displayName || otaModal.entry.ipaFileName}
+                </h3>
+                <p className="text-xs text-[#A5A1AD] font-mono-tabular truncate mt-0.5">
+                  {otaModal.entry.bundleId} · v{otaModal.entry.version}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close install dialog"
+                onClick={() => setOtaModal(null)}
+                className="min-h-[40px] min-w-[40px] rounded-full liquid-glass-control text-[#A5A1AD] hover:text-white flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <a
+                href={otaModal.otaInstallUrl}
+                className="w-full h-12 px-5 rounded-2xl orbis-gradient text-white text-sm font-semibold inline-flex items-center justify-center gap-2 shadow-lg shadow-[#FF8738]/20"
+              >
+                <Smartphone className="w-4 h-4" />
+                <span>Install App on iPhone / iPad</span>
+              </a>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => void handleDownload(otaModal.entry)}
+                  className="h-10 px-4 rounded-xl bg-[#36D399]/15 text-xs font-semibold text-[#36D399] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Download .ipa</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(otaModal.otaInstallUrl);
+                    setCopiedOta(true);
+                    setTimeout(() => setCopiedOta(false), 2500);
+                  }}
+                  className="h-10 px-4 rounded-xl liquid-glass-control text-xs font-medium text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  {copiedOta ? (
+                    <Check className="w-3.5 h-3.5 text-[#36D399]" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5 text-[#A5A1AD]" />
+                  )}
+                  <span>{copiedOta ? 'Copied' : 'Copy OTA Link'}</span>
+                </button>
+              </div>
+            </div>
+
+            <p className="text-[11px] text-[#A5A1AD] leading-relaxed">
+              Tap <strong className="text-white">Install App on iPhone / iPad</strong> in Safari on your iOS device. After installation, trust your certificate in <strong className="text-white">Settings → General → VPN &amp; Device Management</strong>.
+            </p>
           </div>
         </div>
       )}

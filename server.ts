@@ -32,6 +32,8 @@ import {
   loadSignedArtifact,
   saveEncryptedCertificate,
   saveSignedArtifact,
+  saveSignedArtifactFromFile,
+  verifySignedArtifactOtaAccess,
   wipeUserServerStorage,
 } from './server/vault';
 import type {
@@ -62,7 +64,7 @@ const MAX_IPA_BYTES = parseLimitBytesFromMbEnv(process.env.MAX_IPA_UPLOAD_MB, MA
 const MAX_CERT_BYTES = parseLimitBytesFromMbEnv(process.env.MAX_CERT_UPLOAD_MB, MAX_CERT_FILE_BYTES, 1, 50);
 
 const PORT = Number(process.env.PORT || 3000);
-const SIDELOADING_CHECK_URL = 'https://sideloading.net/api/certchecker/checkCert';
+const SIDELOADING_CHECK_URL = 'https://api.sideloading.net/api/certchecker/checkCert';
 const TMP_IPA_DIR = path.resolve(os.tmpdir(), 'orbis-sign-ipa-tmp');
 fs.mkdirSync(TMP_IPA_DIR, { recursive: true, mode: 0o700 });
 
@@ -100,12 +102,110 @@ function detectZsignBinary(): string | null {
   if (envPath && fs.existsSync(envPath)) {
     return envPath;
   }
+  const bundledPath = path.resolve(process.cwd(), 'server/bin/zsign');
+  if (fs.existsSync(bundledPath)) {
+    return bundledPath;
+  }
   try {
     const found = execFileSync('which', ['zsign'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
     return found || null;
   } catch {
     return null;
   }
+}
+
+function stripAnsiCodes(input: string): string {
+  return input.replace(/\x1b\[[0-9;]*m/g, '').trim();
+}
+
+function buildPublicOrigin(req: Request): string {
+  const forwardedProtoRaw = req.headers['x-forwarded-proto'];
+  const forwardedHostRaw = req.headers['x-forwarded-host'];
+  const host = (Array.isArray(forwardedHostRaw) ? forwardedHostRaw[0] : forwardedHostRaw) || req.get('host') || '';
+
+  if (host) {
+    const isLocal = /^localhost(?::|$)|^127\.0\.0\.1(?::|$)/i.test(host);
+    const protoCandidate =
+      (Array.isArray(forwardedProtoRaw) ? forwardedProtoRaw[0] : forwardedProtoRaw)?.split(',')[0]?.trim() ||
+      req.protocol ||
+      (isLocal ? 'http' : 'https');
+    const proto = !isLocal && protoCandidate === 'http' ? 'https' : protoCandidate;
+    return `${proto}://${host}`;
+  }
+
+  const appUrl = process.env.APP_URL?.trim();
+  if (appUrl && !appUrl.includes('MY_APP_URL')) {
+    return appUrl.replace(/\/+$/, '');
+  }
+  return `http://localhost:${PORT}`;
+}
+
+function buildOtaUrls(params: {
+  req: Request;
+  uid: string;
+  artifactId: string;
+  otaToken: string;
+  fileName: string;
+}): {
+  manifestUrl: string;
+  otaInstallUrl: string;
+  otaDownloadUrl: string;
+} {
+  const origin = buildPublicOrigin(params.req);
+  const encodedFile = encodeURIComponent(params.fileName || 'signed.ipa');
+  const manifestUrl = `${origin}/api/sign/manifest/${encodeURIComponent(params.uid)}/${encodeURIComponent(params.artifactId)}/${encodeURIComponent(params.otaToken)}/install.plist`;
+  const otaDownloadUrl = `${origin}/api/sign/ota/${encodeURIComponent(params.uid)}/${encodeURIComponent(params.artifactId)}/${encodeURIComponent(params.otaToken)}/${encodedFile}`;
+  const otaInstallUrl = `itms-services://?action=download-manifest&url=${encodeURIComponent(manifestUrl)}`;
+  return { manifestUrl, otaInstallUrl, otaDownloadUrl };
+}
+
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function buildOtaManifestPlist(params: {
+  ipaUrl: string;
+  bundleId: string;
+  version: string;
+  title: string;
+}): string {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>items</key>
+  <array>
+    <dict>
+      <key>assets</key>
+      <array>
+        <dict>
+          <key>kind</key>
+          <string>software-package</string>
+          <key>url</key>
+          <string>${escapeXml(params.ipaUrl)}</string>
+        </dict>
+      </array>
+      <key>metadata</key>
+      <dict>
+        <key>bundle-identifier</key>
+        <string>${escapeXml(params.bundleId)}</string>
+        <key>bundle-version</key>
+        <string>${escapeXml(params.version)}</string>
+        <key>kind</key>
+        <string>software</string>
+        <key>title</key>
+        <string>${escapeXml(params.title)}</string>
+      </dict>
+    </dict>
+  </array>
+</dict>
+</plist>
+`;
 }
 
 function getSigningServiceUrl(): string | null {
@@ -312,6 +412,7 @@ function safeUnlink(filePath?: string): void {
 }
 
 async function executeSigningJob(params: {
+  req: Request;
   uid: string;
   ipaFilePath: string;
   ipaOriginalName: string;
@@ -399,16 +500,32 @@ async function executeSigningJob(params: {
 
     const artifactId = crypto.randomUUID();
     const outputIpaPath = path.join(workDir, 'signed.ipa');
+    const zsignTmpDir = path.join(workDir, 'zsign-tmp');
+    fs.mkdirSync(zsignTmpDir, { recursive: true, mode: 0o700 });
 
     if (zsignPath) {
       const p12Path = path.join(workDir, 'cert.p12');
       fs.writeFileSync(p12Path, loadedCert.p12Buffer, { mode: 0o600 });
-      const args = ['-k', p12Path, '-p', effectivePassword, '-b', params.bundleId, '-o', outputIpaPath];
+      const args = [
+        '-k',
+        p12Path,
+        '-p',
+        effectivePassword,
+        '-b',
+        params.bundleId,
+        '-f',
+        '-z',
+        '5',
+        '-t',
+        zsignTmpDir,
+        '-o',
+        outputIpaPath,
+      ];
       if (params.displayName) {
         args.push('-n', params.displayName);
       }
       if (params.version) {
-        args.push('-v', params.version);
+        args.push('-r', params.version);
       }
       if (provisionBuffer) {
         const provPath = path.join(workDir, 'profile.mobileprovision');
@@ -417,17 +534,86 @@ async function executeSigningJob(params: {
       }
       args.push(params.ipaFilePath);
 
-      await execFileAsync(zsignPath, args, { timeout: 120000 });
-      const signedBuffer = fs.readFileSync(outputIpaPath);
+      try {
+        await execFileAsync(zsignPath, args, {
+          timeout: 180000,
+          maxBuffer: 10 * 1024 * 1024,
+        });
+      } catch (zErr) {
+        const execErr = zErr as { stdout?: string; stderr?: string; message?: string };
+        const detail = stripAnsiCodes(`${execErr.stdout || ''}\n${execErr.stderr || ''}`);
+        if (/can't find provision file/i.test(detail)) {
+          params.res.status(400).json({
+            code: 'MISSING_PROVISIONING_PROFILE',
+            message:
+              'This IPA does not contain an embedded .mobileprovision and the selected certificate has no attached provisioning profile. Import a matching .mobileprovision profile first.',
+          });
+          return;
+        }
+        if (/pkcs12|password|decrypt/i.test(detail)) {
+          params.res.status(400).json({
+            code: 'INVALID_P12_PASSWORD',
+            message: 'The .p12 certificate passphrase was rejected during signing.',
+          });
+          return;
+        }
+        if (/unknown issuer|ca chain|wwdr|cms signature failed/i.test(detail)) {
+          params.res.status(400).json({
+            code: 'UNTRUSTED_CERT_CHAIN',
+            message:
+              'The .p12 certificate lacks a valid Apple WWDR issuer chain for Mach-O code signing. Export your .p12 from Keychain including the Apple intermediate certificate.',
+          });
+          return;
+        }
+        const tailLine = detail
+          .split('\n')
+          .map((l) => l.trim())
+          .filter(Boolean)
+          .pop();
+        params.res.status(422).json({
+          code: 'ZSIGN_FAILED',
+          message: tailLine || 'zsign could not complete code signing for this IPA archive.',
+        });
+        return;
+      }
+
+      if (!fs.existsSync(outputIpaPath)) {
+        params.res.status(500).json({
+          code: 'SIGNED_OUTPUT_MISSING',
+          message: 'Code signing finished without producing a signed .ipa output file.',
+        });
+        return;
+      }
+
       const outputName = params.ipaOriginalName.replace(/\.ipa$/i, '') + '-signed.ipa';
-      saveSignedArtifact(params.uid, artifactId, outputName, signedBuffer);
+      const saved = saveSignedArtifactFromFile({
+        uid: params.uid,
+        artifactId,
+        fileName: outputName,
+        sourcePath: outputIpaPath,
+        bundleId: params.bundleId,
+        displayName: params.displayName || outputName.replace(/-signed\.ipa$/i, ''),
+        version: params.version || '1.0',
+      });
+      const otaUrls = buildOtaUrls({
+        req: params.req,
+        uid: params.uid,
+        artifactId,
+        otaToken: saved.otaToken,
+        fileName: saved.fileName,
+      });
 
       params.res.json({
         status: 'signed',
         artifactId,
         downloadUrl: `/api/sign/download/${artifactId}`,
-        signedSizeBytes: signedBuffer.length,
-        message: 'IPA signed cleanly with zsign.',
+        manifestUrl: otaUrls.manifestUrl,
+        otaInstallUrl: otaUrls.otaInstallUrl,
+        signedSizeBytes: saved.sizeBytes,
+        bundleId: saved.bundleId,
+        displayName: saved.displayName,
+        version: saved.version,
+        message: 'IPA signed cleanly with zsign and ready for iOS OTA installation or download.',
       });
       return;
     }
@@ -471,13 +657,29 @@ async function executeSigningJob(params: {
       const signedArrBuf = await upstream.arrayBuffer();
       const signedBuffer = Buffer.from(signedArrBuf);
       const outputName = params.ipaOriginalName.replace(/\.ipa$/i, '') + '-signed.ipa';
-      saveSignedArtifact(params.uid, artifactId, outputName, signedBuffer);
+      const saved = saveSignedArtifact(params.uid, artifactId, outputName, signedBuffer, {
+        bundleId: params.bundleId,
+        displayName: params.displayName || outputName.replace(/-signed\.ipa$/i, ''),
+        version: params.version || '1.0',
+      });
+      const otaUrls = buildOtaUrls({
+        req: params.req,
+        uid: params.uid,
+        artifactId,
+        otaToken: saved.otaToken,
+        fileName: saved.fileName,
+      });
 
       params.res.json({
         status: 'signed',
         artifactId,
         downloadUrl: `/api/sign/download/${artifactId}`,
-        signedSizeBytes: signedBuffer.length,
+        manifestUrl: otaUrls.manifestUrl,
+        otaInstallUrl: otaUrls.otaInstallUrl,
+        signedSizeBytes: saved.sizeBytes,
+        bundleId: saved.bundleId,
+        displayName: saved.displayName,
+        version: saved.version,
         message: 'IPA signed via configured external signing service.',
       });
     }
@@ -492,7 +694,14 @@ async function executeSigningJob(params: {
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', true);
   app.disable('x-powered-by');
+  app.use('/api', (req, res, next) => {
+    if (!req.path.startsWith('/sign/ota/') && !req.path.startsWith('/sign/manifest/')) {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    }
+    next();
+  });
   app.use(express.json({ limit: '2mb' }));
 
   app.get('/api/health', (_req, res) => {
@@ -1038,6 +1247,7 @@ async function startServer() {
 
       const finalized = finalizeChunkedUpload(uid, uploadId);
       await executeSigningJob({
+        req,
         uid,
         ipaFilePath: finalized.filePath,
         ipaOriginalName: finalized.fileName,
@@ -1104,6 +1314,7 @@ async function startServer() {
         }
 
         await executeSigningJob({
+          req,
           uid,
           ipaFilePath: req.file.path,
           ipaOriginalName: req.file.originalname,
@@ -1143,6 +1354,87 @@ async function startServer() {
       res.download(artifact.filePath, artifact.fileName);
     } catch {
       res.status(400).json({ code: 'INVALID_ARTIFACT_ID', message: 'Invalid artifact identifier.' });
+    }
+  });
+
+  // Retrieve OTA install URLs for any signed artifact owned by the authenticated user
+  app.get('/api/sign/ota-link/:artifactId', requireFirebaseAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const uid = req.uid!;
+      const artifact = loadSignedArtifact(uid, req.params.artifactId);
+      if (!artifact) {
+        res.status(404).json({
+          code: 'ARTIFACT_NOT_FOUND',
+          message: 'Signed IPA file is no longer retained on the server.',
+        });
+        return;
+      }
+      const otaUrls = buildOtaUrls({
+        req,
+        uid,
+        artifactId: req.params.artifactId,
+        otaToken: artifact.otaToken,
+        fileName: artifact.fileName,
+      });
+      res.json({
+        artifactId: req.params.artifactId,
+        fileName: artifact.fileName,
+        signedSizeBytes: artifact.sizeBytes,
+        bundleId: artifact.bundleId,
+        displayName: artifact.displayName,
+        version: artifact.version,
+        downloadUrl: `/api/sign/download/${req.params.artifactId}`,
+        manifestUrl: otaUrls.manifestUrl,
+        otaInstallUrl: otaUrls.otaInstallUrl,
+      });
+    } catch {
+      res.status(400).json({ code: 'INVALID_ARTIFACT_ID', message: 'Invalid artifact identifier.' });
+    }
+  });
+
+  // iOS itms-services OTA manifest plist (tokenized because iOS itunesstored fetches without Firebase headers)
+  app.get('/api/sign/manifest/:uid/:artifactId/:token/install.plist', (req: Request, res: Response) => {
+    try {
+      const { uid, artifactId, token } = req.params;
+      const artifact = verifySignedArtifactOtaAccess(uid, artifactId, token);
+      if (!artifact) {
+        res.status(404).type('text/plain').send('Signed app manifest not found or token expired.');
+        return;
+      }
+      const otaUrls = buildOtaUrls({
+        req,
+        uid,
+        artifactId,
+        otaToken: artifact.otaToken,
+        fileName: artifact.fileName,
+      });
+      const plistBody = buildOtaManifestPlist({
+        ipaUrl: otaUrls.otaDownloadUrl,
+        bundleId: artifact.bundleId || 'com.orbissign.app',
+        version: artifact.version || '1.0',
+        title: artifact.displayName || artifact.fileName.replace(/-signed\.ipa$/i, ''),
+      });
+      res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+      res.status(200).send(plistBody);
+    } catch {
+      res.status(400).type('text/plain').send('Invalid OTA manifest request.');
+    }
+  });
+
+  // iOS itunesstored IPA stream endpoint (tokenized + Range-request capable via express res.sendFile)
+  app.get('/api/sign/ota/:uid/:artifactId/:token/:fileName', (req: Request, res: Response) => {
+    try {
+      const { uid, artifactId, token } = req.params;
+      const artifact = verifySignedArtifactOtaAccess(uid, artifactId, token);
+      if (!artifact) {
+        res.status(404).type('text/plain').send('Signed IPA artifact not found or token expired.');
+        return;
+      }
+      res.setHeader('Content-Type', 'application/octet-stream');
+      res.setHeader('Content-Disposition', `attachment; filename="${artifact.fileName}"`);
+      res.sendFile(artifact.filePath);
+    } catch {
+      res.status(400).type('text/plain').send('Invalid OTA IPA request.');
     }
   });
 

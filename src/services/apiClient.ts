@@ -3,6 +3,7 @@ import type {
   ParsedCertificateInspection,
   ParsedIpaInfo,
   ServerCapabilities,
+  SignedArtifactResult,
   VaultCertificateStatus,
 } from '../types/orbis';
 import { UPLOAD_CHUNK_BYTES, formatBytes } from '../utils/certLogic';
@@ -488,13 +489,7 @@ export async function submitIpaSignRequest(params: {
   chunkSizeBytes?: number;
   onUploadProgress?: (progress: UploadProgressSnapshot) => void;
   signal?: AbortSignal;
-}): Promise<{
-  status: 'signed';
-  artifactId: string;
-  downloadUrl: string;
-  signedSizeBytes: number;
-  message: string;
-}> {
+}): Promise<SignedArtifactResult> {
   let uploadId = params.preUploadedId || '';
   if (!uploadId) {
     uploadId = await uploadIpaInChunks({
@@ -523,6 +518,24 @@ export async function submitIpaSignRequest(params: {
     }),
     signal: params.signal,
   });
+  return parseJsonResponse<SignedArtifactResult>(res);
+}
+
+export async function fetchArtifactOtaLink(artifactId: string): Promise<{
+  artifactId: string;
+  fileName: string;
+  signedSizeBytes: number;
+  bundleId?: string;
+  displayName?: string;
+  version?: string;
+  downloadUrl: string;
+  manifestUrl: string;
+  otaInstallUrl: string;
+}> {
+  const headers = await getAuthHeaders();
+  const res = await safeFetch(`/api/sign/ota-link/${encodeURIComponent(artifactId)}`, {
+    headers,
+  });
   return parseJsonResponse(res);
 }
 
@@ -540,10 +553,11 @@ export async function downloadSignedIpaArtifact(artifactId: string, fallbackName
   const a = document.createElement('a');
   a.href = url;
   a.download = fallbackName.endsWith('.ipa') ? fallbackName : `${fallbackName}.ipa`;
+  a.rel = 'noopener';
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
 export async function wipeServerCertificatesAndHistory(): Promise<{
